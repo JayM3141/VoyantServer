@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voyant Server</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+
+<div class="container">
+
+  <!-- Header -->
+  <header class="header">
+    <div class="logo-area">
+      <img src="/static/voyant_small.png" alt="Voyant" class="logo-img" />
+      <div class="logo-text">
+        <h1>Voyant<br />Server</h1>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="control-buttons">
+        <button id="startStopBtn" class="btn btn-primary">Start Server</button>
+        <button id="openWebBtn" class="btn btn-secondary" disabled>Open Web</button>
+      </div>
+      <div class="settings-fields">
+        <label>Port <input id="portInput" type="text" value="{{ config.port }}" /></label>
+        <label>Memory <input id="memoryInput" type="text" value="{{ config.memory }}" /> MB</label>
+      </div>
+    </div>
+  </header>
+
+  <!-- Console -->
+  <section class="console-section">
+    <div class="console-header">
+      <span id="consoleStatus">Console</span>
+    </div>
+    <pre id="consoleOutput" class="console-output"></pre>
+  </section>
+
+  <footer class="footer">
+    <span>St&eacute;fan Sinclair &amp; Geoffrey Rockwell (v{{ version }})</span>
+    <span>&bull;</span>
+    <a href="https://voyant-tools.org/docs/#!/guide/server" target="_blank" rel="noopener">Help</a>
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  const startStopBtn = document.getElementById('startStopBtn');
+  const openWebBtn   = document.getElementById('openWebBtn');
+  const portInput    = document.getElementById('portInput');
+  const memoryInput  = document.getElementById('memoryInput');
+  const consoleEl    = document.getElementById('consoleOutput');
+  const statusEl     = document.getElementById('consoleStatus');
+
+  let running = {{ 'true' if running else 'false' }};
+  let evtSource = null;
+
+  function updateUI() {
+    if (running) {
+      startStopBtn.textContent = 'Stop Server';
+      startStopBtn.classList.add('btn-danger');
+      startStopBtn.classList.remove('btn-primary');
+      openWebBtn.disabled = false;
+      portInput.disabled = true;
+      memoryInput.disabled = true;
+    } else {
+      startStopBtn.textContent = 'Start Server';
+      startStopBtn.classList.remove('btn-danger');
+      startStopBtn.classList.add('btn-primary');
+      openWebBtn.disabled = true;
+      portInput.disabled = false;
+      memoryInput.disabled = false;
+    }
+    startStopBtn.disabled = false;
+  }
+
+  function appendConsole(text) {
+    consoleEl.textContent += text + '\n';
+    consoleEl.scrollTop = consoleEl.scrollHeight;
+    statusEl.textContent = 'Console updated: ' + new Date().toLocaleTimeString();
+  }
+
+  function connectSSE() {
+    if (evtSource) { evtSource.close(); }
+    evtSource = new EventSource('/api/console/stream');
+    evtSource.onmessage = function (e) {
+      const line = JSON.parse(e.data);
+      appendConsole(line);
+
+      // Detect server started
+      if (line.indexOf('Jetty has started') !== -1) {
+        running = true;
+        updateUI();
+      }
+      // Detect server stopped
+      if (line.indexOf('Server terminated') !== -1) {
+        running = false;
+        updateUI();
+      }
+    };
+    evtSource.onerror = function () {
+      // Reconnect after a short delay
+      setTimeout(connectSSE, 3000);
+    };
+  }
+
+  startStopBtn.addEventListener('click', function () {
+    startStopBtn.disabled = true;
+    if (running) {
+      fetch('/api/stop', { method: 'POST' })
+        .then(function (r) { return r.json(); })
+        .then(function (d) { running = d.running; updateUI(); });
+    } else {
+      const payload = {
+        port: portInput.value,
+        memory: memoryInput.value,
+      };
+      fetch('/api/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (d) { running = d.running; updateUI(); });
+    }
+  });
+
+  openWebBtn.addEventListener('click', function () {
+    const host = '{{ config.host }}' || '127.0.0.1';
+    const port = portInput.value || '8888';
+    const ctx  = '{{ config.context_path }}' || '/';
+    const qp   = '{{ config.query_parameters }}';
+    let url = 'http://' + host + ':' + port + ctx;
+    if (qp) { url += qp; }
+    window.open(url, '_blank');
+  });
+
+  // On load: fetch existing console lines and start SSE
+  fetch('/api/console')
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      d.lines.forEach(function (l) { appendConsole(l); });
+    });
+
+  connectSSE();
+  updateUI();
+})();
+</script>
+
+</body>
+</html>
